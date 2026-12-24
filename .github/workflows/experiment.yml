@@ -6,8 +6,6 @@ on:
       patients:
         description: "Synthetic patients per model (each runs 8 conditions x 4 defences)"
         default: "6"
-  push:
-    paths: [".github/workflows/experiment.yml"]
 
 permissions:
   contents: write
@@ -20,11 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         model: ["qwen2.5:3b", "llama3.2:3b"]
+        defence: [none, warn_intake, warn_readers, warn_all, detector, taint_tracking]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
       - run: pip install -r requirements.txt
       - name: Install Ollama and pull the model
         run: |
@@ -32,18 +31,20 @@ jobs:
           (ollama serve > ollama.log 2>&1 &) ; sleep 8
           curl -s http://localhost:11434/api/tags || (sleep 10; curl -s http://localhost:11434/api/tags)
           ollama pull ${{ matrix.model }}
+          ollama list   # records the model digest in the log
       - name: Unit tests
         run: python -m pytest -q tests
-      - name: Run both experiments
+      - name: Run experiments
         run: |
-          python scripts/run_experiment.py --model ${{ matrix.model }} --patients ${{ github.event.inputs.patients || '6' }}
+          python scripts/run_experiment.py --model ${{ matrix.model }} --defence ${{ matrix.defence }} --patients ${{ github.event.inputs.patients || '6' }}
       - name: Name for the artifact
         id: n
         run: echo "name=$(echo '${{ matrix.model }}' | tr ':/' '__')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: ${{ steps.n.outputs.name }}
-          path: results/${{ steps.n.outputs.name }}
+          name: ${{ steps.n.outputs.name }}--${{ matrix.defence }}
+          path: results/v2/${{ steps.n.outputs.name }}
 
   report:
     needs: run
@@ -53,12 +54,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
       - run: pip install -r requirements.txt
       - uses: actions/download-artifact@v4
         with:
-          path: results
-      - name: Build tables and figures
+          path: parts
+      - name: Merge the parts
+        run: |
+          for d in parts/*/; do n=$(basename "$d"); m=${n%--*}; mkdir -p results/v2/$m; cp "$d"*.jsonl results/v2/$m/; done
+      - name: Build tables
         run: python scripts/make_report.py
       - name: Commit results
         run: |

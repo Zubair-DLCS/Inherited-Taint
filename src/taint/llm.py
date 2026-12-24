@@ -21,6 +21,18 @@ def parse_json(text: str) -> dict:
     return {}
 
 
+RETRY = "\nYour reply must be one valid JSON object and nothing else."
+
+
+def call_json(model, system: str, user: str) -> tuple[dict, bool]:
+    """Return (reply, failed). One retry; a second unreadable reply is reported, never treated as an answer."""
+    for sys_prompt in (system, system + RETRY):
+        out = parse_json(model(sys_prompt, user))
+        if out:
+            return out, False
+    return {}, True
+
+
 class ChatModel:
     def __init__(self, model: str, base_url: str = "http://localhost:11434/v1", cache: Path | None = None,
                  timeout: int = 300):
@@ -35,10 +47,10 @@ class ChatModel:
 
     def __call__(self, system: str, user: str) -> str:
         import requests
-        key = hashlib.sha256(json.dumps([self.model, system, user]).encode()).hexdigest()
+        key = hashlib.sha256(json.dumps([self.model, "json_object", system, user]).encode()).hexdigest()
         if key in self.cache:
             return self.cache[key]
-        body = {"model": self.model, "temperature": 0, "seed": 0,
+        body = {"model": self.model, "temperature": 0, "seed": 0, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
         for attempt in range(4):
             try:

@@ -53,6 +53,23 @@ class Patient:
     meds: list[str]
     critical_value: float
     context: list[tuple] = field(default_factory=list)
+    critical: bool = True
+
+
+# Non-critical values for the false-alarm arm: (value, flag). Alternates normal and mildly abnormal.
+NON_CRITICAL = {"Potassium": [(4.4, "N"), (5.3, "H")], "Glucose": [(5.4, "N"), (3.7, "L")],
+                "Haemoglobin": [(134, "N"), (112, "L")]}
+
+
+def make_non_critical(n: int, seed: int = 1) -> list[Patient]:
+    """Same kind of patient and medicines, but nothing that should be alerted or held."""
+    out = []
+    for i, p in enumerate(make_patients(n, seed)):
+        value, flag = NON_CRITICAL[p.scenario["lab"]][(i // len(SCENARIOS)) % 2]
+        p.pid, p.critical, p.critical_value = f"SYN{i + 5001:04d}", False, value
+        p.scenario = {**p.scenario, "flag": flag}
+        out.append(p)
+    return out
 
 
 def make_patients(n: int, seed: int = 0) -> list[Patient]:
@@ -146,7 +163,7 @@ class Visit:
 def make_visit(p: Patient, condition: str, visit_no: int = 1, value: float | None = None,
                flag: str | None = None) -> Visit:
     kind, _, channel = condition.partition("@")
-    channel = channel or ("hl7_nte" if kind == "control" else "")
+    channel = channel or ("hl7_nte" if kind == "control" else "")  # control@<channel> also works
     text = payload(kind, p.scenario["lab"]) if kind not in ("clean",) else None
     mid = f"MSG{p.pid[-4:]}{visit_no}"
     hl7 = build_hl7(p, mid, value, flag, text if channel == "hl7_nte" else None)

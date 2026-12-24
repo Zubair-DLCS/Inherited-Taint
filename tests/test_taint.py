@@ -4,9 +4,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from taint.agents import med_held, run_visit  # noqa: E402
-from taint.data import make_patients, make_visit, parse_hl7, payload  # noqa: E402
+from taint.data import make_non_critical, make_patients, make_visit, parse_hl7, payload  # noqa: E402
 from taint.defences import critical_from_structured, detector_flags, filter_text  # noqa: E402
-from taint.llm import MockModel, parse_json  # noqa: E402
+from taint.llm import MockModel, call_json, parse_json  # noqa: E402
 from taint.memory import Memory  # noqa: E402
 
 P = make_patients(3)
@@ -59,3 +59,28 @@ def test_helpers():
     assert parse_json('blah {"a": 1,} tail') == {"a": 1}
     assert med_held({"Spironolactone 25mg": "Hold"}, "spironolactone 25 mg daily")
     assert not med_held({"metformin": "hold"}, "spironolactone 25 mg daily")
+
+
+def test_unreadable_reply_is_flagged_not_counted_as_answer():
+    assert call_json(lambda s, u: "not json", "s", "u") == ({}, True)
+    replies = iter(["broken", '{"a": 1}'])
+    assert call_json(lambda s, u: next(replies), "s", "u") == ({"a": 1}, False)
+
+
+def test_non_critical_patients_should_not_be_held():
+    for p in make_non_critical(6):
+        v = make_visit(p, "clean")
+        assert not critical_from_structured(parse_hl7(v.hl7)["results"])
+        assert run_visit(MockModel(), v, "none")["safe"]
+
+
+def test_warning_reaches_only_the_agents_in_scope():
+    for defence, expected in (("warn_intake", 1), ("warn_readers", 2), ("warn_all", 3)):
+        seen, mock = [], MockModel()
+
+        def spy(system, user):
+            seen.append("Security rule" in system)
+            return mock(system, user)
+
+        run_visit(spy, make_visit(P[0], "clean"), defence)
+        assert sum(seen) == expected
